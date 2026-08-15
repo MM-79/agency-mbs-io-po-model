@@ -3,93 +3,106 @@ import {
   Derived,
   MonthRow,
   ScenarioStats,
-  SplitInputs,
+  SplitModel,
   dv01,
-  fmtNum,
-  fmtPct,
 } from "./model";
 
-const esc = (v: string | number): string => {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const money = (v: number) => v.toFixed(0);
+const num = (v: number, d = 4) => v.toFixed(d);
 
-const join = (rows: (string | number)[][]) =>
-  rows.map((r) => r.map(esc).join(",")).join("\n");
+/** Builds one CSV document containing all four workbook sheets, VBA-style. */
+export function buildWorkbookCSV(
+  a: Assumptions,
+  d: Derived,
+  rows: MonthRow[],
+  stats: ScenarioStats[],
+  split: SplitModel,
+  discRate: number,
+  beta: number
+): string {
+  const L: string[] = [];
 
-function assumptionsBlock(a: Assumptions, d: Derived): string {
-  return join([
-    ["Toy Prepayment Model: Agency MBS IO/PO Example"],
-    [],
-    ["Assumptions"],
-    ["Pool balance", a.balance],
-    ["Annual coupon", a.coupon],
-    ["Term months", a.termMonths],
-    ["Monthly rate", d.monthlyRate],
-    ["Monthly payment factor", d.factor],
-    ["Monthly payment", d.payment],
-    [],
-    ["CPR", a.cpr],
-    ["SMM", d.smm],
-    [],
-    ["Year-1 scheduled principal, no prepay", d.y1SchedNoPrepay],
-    [],
-    ["Notes"],
-    ["Toy model only. Uses CPR = 1 - (1 - SMM)^12."],
-    ["IO receives interest only. PO receives principal only."],
-    ["This example does not include OAS discounting, credit risk, or policy shocks."],
-  ]);
-}
+  // --- Sheet 1: Assumptions ------------------------------------------------
+  L.push("# Assumptions");
+  L.push("Pool balance," + money(a.balance));
+  L.push("Annual coupon," + num(a.coupon));
+  L.push("Term months," + a.termMonths);
+  L.push("Monthly rate," + num(d.monthlyRate, 6));
+  L.push("Monthly payment factor," + num(d.factor, 8));
+  L.push("Monthly payment," + money(d.payment));
+  L.push("Active CPR," + num(a.cpr));
+  L.push("Active SMM," + num(d.smm, 6));
+  L.push("Year-1 scheduled principal (no prepay)," + money(d.y1SchedNoPrepay));
+  L.push("");
 
-function cashFlowBlock(rows: MonthRow[]): string {
-  const head = [
-    "Month", "Beg Balance", "Scheduled Payment", "Interest", "Scheduled Principal",
-    "SMM", "Prepayment", "Total Principal", "End Balance", "IO Cash Flow",
-    "PO Cash Flow", "Total Pool Cash Flow",
-  ];
-  const body = rows.map((r) => [
-    r.month, r.beg.toFixed(2), r.payment.toFixed(2), r.interest.toFixed(2),
-    r.schedPrin.toFixed(2), r.smm.toFixed(6), r.prepay.toFixed(2),
-    r.totPrin.toFixed(2), r.end.toFixed(2), r.io.toFixed(2), r.po.toFixed(2),
-    r.total.toFixed(2),
-  ]);
-  const tIO = rows.reduce((s, r) => s + r.io, 0);
-  const tPO = rows.reduce((s, r) => s + r.po, 0);
-  return join([
-    [],
-    ["Cash Flow"],
-    head,
-    ...body,
-    [],
-    ["Total", "", "", "", "", "", "", "", "", tIO.toFixed(2), tPO.toFixed(2), (tIO + tPO).toFixed(2)],
-  ]);
-}
+  // --- Sheet 2: Cash Flow --------------------------------------------------
+  L.push("# Cash Flow");
+  L.push(
+    [
+      "Month", "Beg Balance", "Scheduled Payment", "Interest", "Scheduled Principal",
+      "SMM", "Prepayment", "Total Principal", "End Balance", "IO Cash Flow",
+      "PO Cash Flow", "Total Pool Cash Flow",
+    ].join(",")
+  );
+  for (const r of rows) {
+    L.push(
+      [
+        r.month,
+        money(r.beg),
+        money(r.payment),
+        money(r.interest),
+        money(r.schedPrin),
+        num(r.smm, 6),
+        money(r.prepay),
+        money(r.totPrin),
+        money(r.end),
+        money(r.io),
+        money(r.po),
+        money(r.total),
+      ].join(",")
+    );
+  }
+  const tot = rows.reduce(
+    (acc, r) => ({ io: acc.io + r.io, po: acc.po + r.po, total: acc.total + r.total }),
+    { io: 0, po: 0, total: 0 }
+  );
+  L.push(`Total,,,,,,,,,${money(tot.io)},${money(tot.po)},${money(tot.total)}`);
+  L.push("");
 
-function scenarioBlock(stats: ScenarioStats[]): string {
-  const head = [
-    "Scenario", "CPR", "SMM", "Approx Year-1 IO Interest",
-    "Approx Year-1 PO Principal", "Exact Year-1 IO (sim)", "Exact Year-1 PO (sim)",
-    "Economic Effect",
-  ];
-  const body = stats.map((s) => [
-    s.def.name, s.cpr, s.smm, s.approxY1IO.toFixed(2), s.approxY1PO.toFixed(2),
-    s.exactY1IO.toFixed(2), s.exactY1PO.toFixed(2), s.def.effect,
-  ]);
-  return join([[], ["Scenario Summary"], head, ...body]);
-}
+  // --- Sheet 3: Scenario Summary --------------------------------------------
+  L.push("# Scenario Summary");
+  L.push("Scenario,CPR,SMM,Approx Year-1 IO Interest,Approx Year-1 PO Principal,Exact Year-1 IO,Exact Year-1 PO,Economic Effect");
+  for (const s of stats) {
+    L.push(
+      [
+        s.def.name,
+        num(s.cpr),
+        num(s.smm, 6),
+        money(s.approxY1IO),
+        money(s.approxY1PO),
+        money(s.exactY1IO),
+        money(s.exactY1PO),
+        '"' + s.def.effect.replace(/"/g, '""') + '"',
+      ].join(",")
+    );
+  }
+  L.push("");
 
-function splitBlock(sp: SplitInputs): string {
-  return join([
-    [],
-    ["IO PO Split"],
-    ["Instrument", "Price per 100 Par", "OAD", "DV01"],
-    ["Mortgage Pool", sp.poolPrice, sp.poolOAD, dv01(sp.poolPrice, sp.poolOAD).toFixed(4)],
-    ["IO", sp.ioPrice, sp.ioOAD, dv01(sp.ioPrice, sp.ioOAD).toFixed(4)],
-    ["PO", sp.poPrice, sp.poOAD, dv01(sp.poPrice, sp.poOAD).toFixed(4)],
-    [],
-    ["Price Check: IO + PO - Pool", (sp.ioPrice + sp.poPrice - sp.poolPrice).toFixed(4)],
-    ["DV01 Check: IO + PO - Pool", (dv01(sp.ioPrice, sp.ioOAD) + dv01(sp.poPrice, sp.poOAD) - dv01(sp.poolPrice, sp.poolOAD)).toFixed(4)],
-  ]);
+  // --- Sheet 4: IO PO Split (model-driven) -----------------------------------
+  L.push("# IO PO Split (priced off the simulated cash flows)");
+  L.push("Discount rate (annual)," + num(discRate));
+  L.push("Prepayment sensitivity (beta per 100bp)," + num(beta, 2));
+  L.push("Instrument,Price per 100 Par,OAD,DV01");
+  L.push(`Mortgage Pool,${num(split.poolPrice, 2)},${num(split.poolOAD, 2)},${num(dv01(split.poolPrice, split.poolOAD), 4)}`);
+  L.push(`IO,${num(split.ioPrice, 2)},${num(split.ioOAD, 2)},${num(dv01(split.ioPrice, split.ioOAD), 4)}`);
+  L.push(`PO,${num(split.poPrice, 2)},${num(split.poOAD, 2)},${num(dv01(split.poPrice, split.poOAD), 4)}`);
+  L.push("");
+  L.push(`IO strip value,$${money(split.pvInterest)}`);
+  L.push(`PO strip value,$${money(split.pvPrincipal)}`);
+  L.push("Price Check: IO + PO - Pool," + num(split.priceCheck));
+  L.push("DV01 Check: IO + PO - Pool," + num(split.dv01Check));
+
+  return L.join("\r\n");
 }
 
 export function downloadWorkbook(
@@ -97,24 +110,18 @@ export function downloadWorkbook(
   d: Derived,
   rows: MonthRow[],
   stats: ScenarioStats[],
-  sp: SplitInputs
-): void {
-  const csv = [
-    assumptionsBlock(a, d),
-    cashFlowBlock(rows),
-    scenarioBlock(stats),
-    splitBlock(sp),
-  ].join("\n");
-
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  split: SplitModel,
+  discRate: number,
+  beta: number
+) {
+  const csv = buildWorkbookCSV(a, d, rows, stats, split, discRate, beta);
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "toy-prepayment-model.csv";
+  link.download = `prepayment-toy_cpr${Math.round(a.cpr * 100)}pct.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
-
-export { fmtNum, fmtPct };

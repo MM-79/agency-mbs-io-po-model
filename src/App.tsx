@@ -4,7 +4,7 @@ import CashFlowTable from "./components/CashFlowTable";
 import ScenarioTable from "./components/ScenarioTable";
 import SplitTable from "./components/SplitTable";
 import Ticker, { TickerItem } from "./components/Ticker";
-import { BalanceChart, StackedFlowChart, ScenarioBars } from "./components/Charts";
+import { BalanceChart, SplitBar, StackedFlowChart, ScenarioBars } from "./components/Charts";
 import {
   IconCoin,
   IconClock,
@@ -19,9 +19,8 @@ import { useAnimatedNumber } from "./hooks/useAnimated";
 import { downloadWorkbook } from "./lib/csv";
 import {
   Assumptions,
-  DEFAULT_SPLIT,
   SCENARIOS,
-  SplitInputs,
+  computeSplitModel,
   derive,
   fmtNum,
   fmtPct,
@@ -69,6 +68,45 @@ function Stat({
   );
 }
 
+function StripCell({
+  name,
+  price,
+  oad,
+  dv,
+  accent,
+  edge,
+}: {
+  name: string;
+  price: number;
+  oad: number;
+  dv: number;
+  accent: string;
+  edge: string;
+}) {
+  const px = useAnimatedNumber(price);
+  const o = useAnimatedNumber(oad);
+  const dvv = useAnimatedNumber(dv);
+  return (
+    <div className={`rounded-md border border-line border-l-2 bg-panel/90 px-3.5 py-3 ${edge}`}>
+      <div className={`font-display text-[0.72rem] font-semibold ${accent}`}>{name}</div>
+      <div className="mt-1.5 font-display text-lg font-bold tabular-nums leading-none text-ink">
+        {fmtNum(px, 2)}
+        <span className="ml-1 font-mono text-[0.55rem] font-normal text-dim">/100</span>
+      </div>
+      <div className="mt-2 space-y-0.5 font-mono text-[0.62rem] text-mut">
+        <div className="flex justify-between">
+          <span className="text-dim">OAD</span>
+          <span className={o < 0 ? "text-coral" : "text-ink"}>{fmtNum(o, 2)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-dim">DV01</span>
+          <span className={dvv < 0 ? "text-coral" : "text-ink"}>{fmtNum(dvv, 3)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Panel({
   title,
   tag,
@@ -100,7 +138,8 @@ export default function App() {
     termMonths: 360,
     cpr: 0.1,
   });
-  const [split, setSplit] = useState<SplitInputs>(DEFAULT_SPLIT);
+  const [discRate, setDiscRate] = useState(0.06);
+  const [beta, setBeta] = useState(0.3);
   const [tab, setTab] = useState<TabKey>("overview");
 
   const d = useMemo(() => derive(a), [a]);
@@ -108,6 +147,10 @@ export default function App() {
   const totals = useMemo(() => summarize(rows, a.balance), [rows, a.balance]);
   const scenStats = useMemo(() => SCENARIOS.map((s) => scenarioStats(a, s)), [a]);
   const activeKey = SCENARIOS.find((s) => Math.abs(s.cpr - a.cpr) < 1e-9)?.key ?? null;
+  const splitModel = useMemo(
+    () => computeSplitModel(a, d.smm, discRate, beta),
+    [a, d.smm, discRate, beta]
+  );
 
   const tickerItems: TickerItem[] = useMemo(
     () => [
@@ -121,9 +164,12 @@ export default function App() {
       { label: "Pool factor Y12", value: fmtNum(totals.poolFactorY12, 4), tone: "plain" },
       { label: "Life IO", value: fmtUSD0(totals.io), tone: "amber" },
       { label: "Life PO", value: fmtUSD0(totals.po), tone: "teal" },
-      { label: "Price check", value: fmtNum(split.ioPrice + split.poPrice - split.poolPrice, 4), tone: "plain" },
+      { label: "Pool px", value: fmtNum(splitModel.poolPrice, 2), tone: "plain" },
+      { label: "IO px", value: fmtNum(splitModel.ioPrice, 2), tone: "amber" },
+      { label: "PO px", value: fmtNum(splitModel.poPrice, 2), tone: "teal" },
+      { label: "IO eff dur", value: fmtNum(splitModel.ioOAD, 2), tone: "coral" },
     ],
-    [a, d, totals, scenStats, activeKey, split]
+    [a, d, totals, scenStats, activeKey, splitModel]
   );
 
   const patchA = (patch: Partial<Assumptions>) => setA((prev) => ({ ...prev, ...patch }));
@@ -158,7 +204,7 @@ export default function App() {
               </span>
             </div>
             <button
-              onClick={() => downloadWorkbook(a, d, rows, scenStats, split)}
+              onClick={() => downloadWorkbook(a, d, rows, scenStats, splitModel, discRate, beta)}
               className="group flex items-center gap-2 rounded-md border border-line2 bg-raise px-4 py-2 font-mono text-[0.7rem] font-medium uppercase tracking-[0.1em] text-ink transition-all duration-150 hover:border-amber/60 hover:bg-amber hover:text-[#241a05] hover:shadow-[0_4px_18px_rgba(240,180,69,0.3)] active:translate-y-px"
             >
               <IconDownload className="h-4 w-4 transition-transform duration-200 group-hover:translate-y-0.5" />
@@ -230,6 +276,54 @@ export default function App() {
                   <ScenarioBars stats={scenStats} />
                 </Panel>
 
+                <Panel
+                  title="Strip valuation"
+                  tag={`priced off cash flows · discount ${fmtPct(discRate, 2)} · β ${Math.round(beta * 100)}%`}
+                >
+                  <div className="grid items-center gap-5 lg:grid-cols-[auto_1fr]">
+                    <div className="grid grid-cols-3 gap-3">
+                      <StripCell
+                        name="Mortgage Pool"
+                        price={splitModel.poolPrice}
+                        oad={splitModel.poolOAD}
+                        dv={splitModel.poolDV01}
+                        accent="text-ink"
+                        edge="border-l-line2"
+                      />
+                      <StripCell
+                        name="IO"
+                        price={splitModel.ioPrice}
+                        oad={splitModel.ioOAD}
+                        dv={splitModel.ioDV01}
+                        accent="text-amber2"
+                        edge="border-l-amber/70"
+                      />
+                      <StripCell
+                        name="PO"
+                        price={splitModel.poPrice}
+                        oad={splitModel.poOAD}
+                        dv={splitModel.poDV01}
+                        accent="text-teal2"
+                        edge="border-l-teal/70"
+                      />
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-4">
+                      <SplitBar
+                        ioPrice={splitModel.ioPrice}
+                        poPrice={splitModel.poPrice}
+                        poolPrice={splitModel.poolPrice}
+                      />
+                      <button
+                        onClick={() => setTab("split")}
+                        className="group inline-flex w-fit items-center gap-2 rounded-md border border-line2 bg-raise px-3.5 py-1.5 font-mono text-[0.64rem] font-medium uppercase tracking-[0.12em] text-mut transition-all duration-150 hover:border-amber/60 hover:text-amber2"
+                      >
+                        Open sheet 4 · full IO/PO split
+                        <span className="transition-transform duration-200 group-hover:translate-x-0.5">→</span>
+                      </button>
+                    </div>
+                  </div>
+                </Panel>
+
                 <section className="rounded-lg border border-line bg-panel/90">
                   <div className="grid divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
                     {[
@@ -271,7 +365,17 @@ export default function App() {
               </>
             )}
 
-            {tab === "split" && <SplitTable split={split} onChange={(p) => setSplit((s) => ({ ...s, ...p }))} />}
+            {tab === "split" && (
+              <SplitTable
+                a={a}
+                smm={d.smm}
+                model={splitModel}
+                discRate={discRate}
+                beta={beta}
+                onDiscRate={setDiscRate}
+                onBeta={setBeta}
+              />
+            )}
           </div>
         </div>
       </main>
