@@ -4,12 +4,15 @@ import { IconGrid } from "./Icons";
 
 export default function CashFlowTable({ rows }: { rows: MonthRow[] }) {
   const totals = useMemo(() => {
-    let io = 0, po = 0;
+    let io = 0, po = 0, defaulted = 0, recovery = 0, loss = 0;
     for (const r of rows) {
       io += r.io;
       po += r.po;
+      defaulted += r.defaulted;
+      recovery += r.recovery;
+      loss += r.loss;
     }
-    return { io, po, total: io + po };
+    return { io, po, total: io + po, defaulted, recovery, loss };
   }, [rows]);
 
   const payoffMonth = useMemo(() => {
@@ -17,6 +20,8 @@ export default function CashFlowTable({ rows }: { rows: MonthRow[] }) {
     for (const r of rows) if (r.po > 1e-6) last = r.month;
     return last;
   }, [rows]);
+
+  const creditOn = totals.defaulted > 1e-6;
 
   return (
     <section className="overflow-hidden rounded-lg border border-line bg-panel/90">
@@ -28,13 +33,18 @@ export default function CashFlowTable({ rows }: { rows: MonthRow[] }) {
         <span className="font-mono text-[0.58rem] uppercase tracking-[0.14em] text-dim">
           Sheet 2 · {rows.length} months
         </span>
+        {creditOn && (
+          <span className="rounded border border-coral/40 bg-coral/[0.08] px-2 py-0.5 font-mono text-[0.62rem] text-coral">
+            credit overlay on
+          </span>
+        )}
         <span className="ml-auto rounded border border-line px-2 py-0.5 font-mono text-[0.62rem] text-mut">
-          Pays off <span className="text-teal2">mo {payoffMonth}</span> · balance frozen pane below
+          Pays off <span className="text-teal2">mo {payoffMonth}</span> · frozen header
         </span>
       </div>
 
       <div className="thin-scroll max-h-[540px] overflow-auto">
-        <table className="wb-table min-w-[1080px]">
+        <table className="wb-table min-w-[1340px]">
           <thead>
             <tr>
               <th>Month</th>
@@ -44,6 +54,9 @@ export default function CashFlowTable({ rows }: { rows: MonthRow[] }) {
               <th>Sched Principal</th>
               <th>SMM</th>
               <th>Prepayment</th>
+              <th className="!text-coral/85">Defaulted</th>
+              <th>Recovery</th>
+              <th className="!text-coral/85">Credit Loss</th>
               <th>Total Principal</th>
               <th>End Balance</th>
               <th className="!text-amber2/80">IO Cash Flow</th>
@@ -68,6 +81,9 @@ export default function CashFlowTable({ rows }: { rows: MonthRow[] }) {
                 <td>{fmtUSD0(r.schedPrin)}</td>
                 <td>{fmtPct(r.smm, 4)}</td>
                 <td>{fmtUSD0(r.prepay)}</td>
+                <td className={r.defaulted > 1e-3 ? "text-coral/90" : "text-dim"}>{fmtUSD0(r.defaulted)}</td>
+                <td>{r.recovery > 1e-3 ? fmtUSD0(r.recovery) : "—"}</td>
+                <td className={r.loss > 1e-3 ? "text-coral/90" : "text-dim"}>{fmtUSD0(r.loss)}</td>
                 <td>{fmtUSD0(r.totPrin)}</td>
                 <td>{fmtUSD0(r.end)}</td>
                 <td className="col-io">{fmtUSD0(r.io)}</td>
@@ -89,11 +105,26 @@ export default function CashFlowTable({ rows }: { rows: MonthRow[] }) {
         <span className="font-mono text-[0.72rem] text-mut">
           PO <span className="ml-1.5 font-semibold text-teal2">{fmtUSD0(totals.po)}</span>
         </span>
+        {creditOn && (
+          <>
+            <span className="font-mono text-[0.72rem] text-mut">
+              Defaulted <span className="ml-1.5 font-semibold text-coral">{fmtUSD0(totals.defaulted)}</span>
+            </span>
+            <span className="font-mono text-[0.72rem] text-mut">
+              Recovered <span className="ml-1.5 font-semibold text-teal2">{fmtUSD0(totals.recovery)}</span>
+            </span>
+            <span className="font-mono text-[0.72rem] text-mut">
+              Losses <span className="ml-1.5 font-semibold text-coral">{fmtUSD0(totals.loss)}</span>
+            </span>
+          </>
+        )}
         <span className="font-mono text-[0.72rem] text-mut">
           Pool <span className="ml-1.5 font-semibold text-ink">{fmtUSD0(totals.total)}</span>
         </span>
         <span className="ml-auto font-mono text-[0.62rem] text-dim">
-          PO total ≈ par · full principal returned over the life of the pool
+          {creditOn
+            ? "PO total = par − credit losses · recovery credited as principal in the default month"
+            : "Agency mode · PO total = full par returned over the life of the pool"}
         </span>
       </div>
     </section>

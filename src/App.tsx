@@ -49,14 +49,20 @@ function Stat({
   label: string;
   value: number;
   display: (v: number) => string;
-  accent?: "amber" | "teal";
+  accent?: "amber" | "teal" | "coral";
   sub?: string;
 }) {
   const v = useAnimatedNumber(value);
   return (
     <div
       className={`rounded-md border border-line bg-panel/90 px-4 py-3 transition-transform duration-200 hover:-translate-y-0.5 hover:border-line2 ${
-        accent === "amber" ? "border-l-2 border-l-amber/70" : accent === "teal" ? "border-l-2 border-l-teal/70" : "border-l-2 border-l-line2"
+        accent === "amber"
+          ? "border-l-2 border-l-amber/70"
+          : accent === "teal"
+            ? "border-l-2 border-l-teal/70"
+            : accent === "coral"
+              ? "border-l-2 border-l-coral/70"
+              : "border-l-2 border-l-line2"
       }`}
     >
       <div className="font-mono text-[0.58rem] uppercase tracking-[0.15em] text-dim">{label}</div>
@@ -137,6 +143,8 @@ export default function App() {
     coupon: 0.06,
     termMonths: 360,
     cpr: 0.1,
+    annualPD: 0.01,
+    lgd: 0.4,
   });
   const [discRate, setDiscRate] = useState(0.06);
   const [beta, setBeta] = useState(0.3);
@@ -156,6 +164,8 @@ export default function App() {
     () => [
       { label: "CPR", value: fmtPct(a.cpr, 2), tone: "amber" },
       { label: "SMM", value: fmtPct(d.smm, 4), tone: "amber" },
+      { label: "PD", value: fmtPct(a.annualPD, 2), tone: a.annualPD > 0 ? "coral" : "plain" },
+      { label: "LGD", value: fmtPct(a.lgd, 0), tone: a.lgd > 0 ? "coral" : "plain" },
       { label: "WAC", value: fmtPct(a.coupon, 3), tone: "plain" },
       { label: "Mo payment", value: fmtUSD0(d.payment), tone: "teal" },
       { label: "Payoff", value: `mo ${totals.payoffMonth}`, tone: "teal" },
@@ -164,6 +174,7 @@ export default function App() {
       { label: "Pool factor Y12", value: fmtNum(totals.poolFactorY12, 4), tone: "plain" },
       { label: "Life IO", value: fmtUSD0(totals.io), tone: "amber" },
       { label: "Life PO", value: fmtUSD0(totals.po), tone: "teal" },
+      { label: "Credit losses", value: fmtUSD0(totals.loss), tone: totals.loss > 0.5 ? "coral" : "plain" },
       { label: "Pool px", value: fmtNum(splitModel.poolPrice, 2), tone: "plain" },
       { label: "IO px", value: fmtNum(splitModel.ioPrice, 2), tone: "amber" },
       { label: "PO px", value: fmtNum(splitModel.poPrice, 2), tone: "teal" },
@@ -191,7 +202,7 @@ export default function App() {
                 </span>
               </h1>
               <p className="font-mono text-[0.66rem] uppercase tracking-[0.2em] text-dim">
-                Agency MBS · IO / PO strip example · 30-yr pool
+                Non-agency toy · IO / PO strips · prepayment + credit overlay
               </p>
             </div>
           </div>
@@ -256,8 +267,20 @@ export default function App() {
                   <Stat label="SMM applied" value={d.smm * 100} display={(v) => `${v.toFixed(4)}%`} accent="amber" sub={`CPR ${fmtPct(a.cpr, 2)}`} />
                   <Stat label="Payoff month" value={totals.payoffMonth} display={(v) => `mo ${Math.round(v)}`} sub={`of ${a.termMonths} scheduled`} />
                   <Stat label="Life IO interest" value={totals.io} display={fmtUSD0} accent="amber" sub="sum of monthly interest" />
-                  <Stat label="Life PO principal" value={totals.po} display={fmtUSD0} accent="teal" sub="par returned in full" />
-                  <Stat label="Pool factor Y12" value={totals.poolFactorY12} display={(v) => fmtNum(v, 4)} sub="end bal ÷ original" />
+                  <Stat
+                    label="Life PO principal"
+                    value={totals.po}
+                    display={fmtUSD0}
+                    accent="teal"
+                    sub={totals.loss > 0.5 ? "par net of credit losses" : "par returned in full"}
+                  />
+                  <Stat
+                    label="Expected credit loss"
+                    value={totals.loss}
+                    display={fmtUSD0}
+                    accent="coral"
+                    sub={`${fmtPct(d.expectedLossRate, 2)}/yr · PD × LGD · ${(totals.loss / Math.max(a.balance, 1) * 100).toFixed(1)}% of par`}
+                  />
                 </div>
 
                 <div className="grid gap-5 xl:grid-cols-2">
@@ -313,6 +336,15 @@ export default function App() {
                         poPrice={splitModel.poPrice}
                         poolPrice={splitModel.poolPrice}
                       />
+                      {splitModel.pvLoss > 0.5 && (
+                        <div className="rounded-md border border-coral/35 bg-coral/[0.05] px-3.5 py-2 font-mono text-[0.64rem] text-mut">
+                          Credit drag · discounted losses written off
+                          <span className="ml-1.5 font-semibold text-coral">−{fmtUSD0(splitModel.pvLoss)}</span>
+                          <span className="ml-1.5 text-dim">
+                            · {((splitModel.pvLoss / Math.max(a.balance, 1)) * 100).toFixed(2)} pts of par — already netted inside the PO price
+                          </span>
+                        </div>
+                      )}
                       <button
                         onClick={() => setTab("split")}
                         className="group inline-flex w-fit items-center gap-2 rounded-md border border-line2 bg-raise px-3.5 py-1.5 font-mono text-[0.64rem] font-medium uppercase tracking-[0.12em] text-mut transition-all duration-150 hover:border-amber/60 hover:text-amber2"
@@ -324,28 +356,41 @@ export default function App() {
                   </div>
                 </Panel>
 
-                <section className="rounded-lg border border-line bg-panel/90">
-                  <div className="grid divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
+                <section className="overflow-hidden rounded-lg border border-line bg-panel/90">
+                  <div className="grid grid-cols-1 gap-px bg-[#1d352b] md:grid-cols-2 xl:grid-cols-4">
                     {[
                       {
                         k: "SMM conversion",
                         f: "SMM = 1 − (1 − CPR)^(1/12)",
                         n: "Annual prepayment speed stepped down to a monthly hazard rate.",
+                        coral: false,
                       },
                       {
                         k: "Monthly waterfall",
-                        f: "Prepay = SMM × (Beg − Sched Prin)",
-                        n: "Interest first, then scheduled principal, then prepayment on what remains.",
+                        f: "Prepay = SMM × surviving balance",
+                        n: "Interest first, defaults next, then scheduled principal, then prepayment on what remains.",
+                        coral: false,
+                      },
+                      {
+                        k: "Credit layer",
+                        f: "Loss = Defaulted × LGD",
+                        n: "MDR = 1 − (1 − PD)^(1/12) hits opening balance; (1 − LGD) comes back as principal, the rest is written off.",
+                        coral: true,
                       },
                       {
                         k: "Strip rules",
-                        f: "IO ← interest · PO ← all principal",
-                        n: "The IO strip keeps the coupon stream; the PO strip keeps every dollar of principal.",
+                        f: "IO ← interest · PO ← principal + recovery",
+                        n: "The IO keeps the coupon stream; the PO keeps every principal dollar that actually arrives.",
+                        coral: false,
                       },
                     ].map((b) => (
-                      <div key={b.k} className="px-5 py-4">
-                        <div className="font-mono text-[0.58rem] uppercase tracking-[0.16em] text-dim">{b.k}</div>
-                        <div className="mt-1.5 font-mono text-[0.82rem] font-medium text-amber2">{b.f}</div>
+                      <div key={b.k} className={`px-5 py-4 ${b.coral ? "bg-coral/[0.04]" : ""}`}>
+                        <div className={`font-mono text-[0.58rem] uppercase tracking-[0.16em] ${b.coral ? "text-coral" : "text-dim"}`}>
+                          {b.k}
+                        </div>
+                        <div className={`mt-1.5 font-mono text-[0.82rem] font-medium ${b.coral ? "text-coral" : "text-amber2"}`}>
+                          {b.f}
+                        </div>
                         <p className="mt-1.5 text-[0.7rem] leading-relaxed text-mut">{b.n}</p>
                       </div>
                     ))}
@@ -383,11 +428,11 @@ export default function App() {
       <footer className="mx-auto mt-12 flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-5 pt-5 lg:px-8">
         <IconCoin className="h-4 w-4 text-dim" />
         <span className="font-mono text-[0.62rem] text-dim">
-          Toy model only — no OAS discounting, credit risk, or policy shocks.
+          Toy model only — simple PD × LGD credit overlay, no OAS discounting or policy shocks.
         </span>
         <span className="ml-auto flex items-center gap-1.5 font-mono text-[0.62rem] text-dim">
           <IconClock className="h-3.5 w-3.5" />
-          CPR = 1 − (1 − SMM)¹² · rebuilt from the VBA workbook
+          SMM = 1 − (1 − CPR)^(1/12) · MDR = 1 − (1 − PD)^(1/12)
         </span>
       </footer>
     </div>

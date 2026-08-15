@@ -138,6 +138,15 @@ export default function SplitTable({ a, smm, model, discRate, beta, onDiscRate, 
               <span className="mx-1.5 text-dim">=</span>
               <span className="text-ink">{fmtCompactUSD(model.pvInterest + model.pvPrincipal)}</span>
             </div>
+            {model.pvLoss > 0.5 && (
+              <div className="mt-0.5 font-mono text-[0.66rem] text-mut">
+                credit losses (PV){" "}
+                <span className="font-semibold text-coral">−{fmtCompactUSD(model.pvLoss)}</span>
+                <span className="ml-1 text-dim">
+                  · {((model.pvLoss / Math.max(a.balance, 1)) * 100).toFixed(2)} pts of par
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -207,13 +216,20 @@ export default function SplitTable({ a, smm, model, discRate, beta, onDiscRate, 
               plain-vanilla <span className="font-mono text-ink">{fmtNum(model.poolOAD, 2)}</span>-year
               pull-to-par profile. DV01 still obeys <span className="font-mono text-ink">Price/100 × OAD</span>.
             </p>
+            <p className="mt-2 border-t border-line/60 pt-2 text-[0.72rem] leading-relaxed text-mut">
+              With credit on, the principal leg carries{" "}
+              <span className="font-mono text-teal2">recoveries (1 − LGD)</span> and the pool writes off{" "}
+              <span className="font-mono text-coral">LGD × defaulted</span> — so strips no longer sum to a
+              par-returning agency pool, and both prices reprice with PD and severity.
+            </p>
           </div>
         </div>
       </div>
 
       <div className="border-t border-line2 bg-[#12231c] px-5 py-2.5 font-mono text-[0.62rem] leading-relaxed text-dim">
-        Price = PV of strip cash flows at the discount rate · OAD = (P(y−50bp, SMM×(1+β/2)) −
-        P(y+50bp, SMM×(1−β/2))) / (2·P₀·0.005) · when discount rate = coupon, the pool prices at par by construction.
+        Price = PV of strip cash flows at the discount rate (principal leg includes recoveries, net of
+        written-off losses) · OAD = (P(y−50bp, SMM×(1+β/2)) − P(y+50bp, SMM×(1−β/2))) / (2·P₀·0.005) ·
+        at discount rate = coupon the pool prices at par with PD = 0, and below par by PV(losses) once credit is on.
       </div>
     </section>
   );

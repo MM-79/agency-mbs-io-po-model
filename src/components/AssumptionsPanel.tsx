@@ -9,9 +9,15 @@ interface Props {
   onScenario: (cpr: number) => void;
 }
 
-function Readout({ label, value, accent }: { label: string; value: string; accent?: "amber" | "teal" }) {
+function Readout({ label, value, accent }: { label: string; value: string; accent?: "amber" | "teal" | "coral" }) {
   const color =
-    accent === "amber" ? "text-amber2" : accent === "teal" ? "text-teal2" : "text-ink";
+    accent === "amber"
+      ? "text-amber2"
+      : accent === "teal"
+        ? "text-teal2"
+        : accent === "coral"
+          ? "text-coral"
+          : "text-ink";
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-line/60 py-1.5 last:border-0">
       <span className="text-[0.72rem] text-mut">{label}</span>
@@ -28,6 +34,7 @@ function SliderField({
   max,
   step,
   teal,
+  coral,
   onChange,
 }: {
   label: string;
@@ -37,19 +44,20 @@ function SliderField({
   max: number;
   step: number;
   teal?: boolean;
+  coral?: boolean;
   onChange: (v: number) => void;
 }) {
+  const accent = coral ? "text-coral" : teal ? "text-teal2" : "text-amber2";
+  const cls = coral ? "range-coral" : teal ? "range-teal" : "";
   return (
     <div>
       <div className="mb-1 flex items-baseline justify-between">
         <label className="text-[0.72rem] text-mut">{label}</label>
-        <span className={`font-mono text-[0.78rem] font-semibold ${teal ? "text-teal2" : "text-amber2"}`}>
-          {display}
-        </span>
+        <span className={`font-mono text-[0.78rem] font-semibold ${accent}`}>{display}</span>
       </div>
       <input
         type="range"
-        className={teal ? "range-teal" : ""}
+        className={cls}
         min={min}
         max={max}
         step={step}
@@ -171,6 +179,42 @@ export default function AssumptionsPanel({ a, d, activeKey, onChange, onScenario
           onChange={(v) => onChange({ termMonths: Math.round(clamp(v, 60, 480)) })}
         />
 
+        {/* credit overlay — non-agency */}
+        <div className="rounded-md border border-coral/30 bg-coral/[0.045] px-3.5 py-3">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="font-mono text-[0.58rem] font-medium uppercase tracking-[0.16em] text-coral">
+              Credit overlay · non-agency
+            </span>
+            {a.annualPD === 0 && (
+              <span className="font-mono text-[0.55rem] uppercase tracking-wider text-dim">
+                off — agency mode
+              </span>
+            )}
+          </div>
+          <div className="space-y-3">
+            <SliderField
+              label="Annual default probability"
+              value={a.annualPD * 100}
+              display={fmtPct(a.annualPD, 2)}
+              min={0}
+              max={10}
+              step={0.05}
+              coral
+              onChange={(v) => onChange({ annualPD: clamp(v / 100, 0, 0.5) })}
+            />
+            <SliderField
+              label="Severity · loss given default"
+              value={a.lgd * 100}
+              display={fmtPct(a.lgd, 0)}
+              min={0}
+              max={80}
+              step={1}
+              coral
+              onChange={(v) => onChange({ lgd: clamp(v / 100, 0, 0.95) })}
+            />
+          </div>
+        </div>
+
         {/* computed cells */}
         <div className="rounded-md border border-line bg-[#0d1a15] px-4 py-2.5">
           <div className="mb-1 flex items-center justify-between">
@@ -183,6 +227,8 @@ export default function AssumptionsPanel({ a, d, activeKey, onChange, onScenario
           <Readout label="Payment factor" value={fmtNum(d.factor, 6)} />
           <Readout label="Monthly payment" value={fmtUSD0(d.payment)} accent="teal" />
           <Readout label={`SMM @ ${fmtPct(a.cpr, 1)} CPR`} value={fmtPct(d.smm, 4)} accent="amber" />
+          <Readout label="Monthly default hazard (MDR)" value={fmtPct(d.mdr, 4)} accent="coral" />
+          <Readout label="Expected annual loss · PD × LGD" value={fmtPct(d.expectedLossRate, 2)} accent="coral" />
           <Readout label="Y1 sched. principal, no prepay" value={fmtUSD0(d.y1SchedNoPrepay)} />
         </div>
 
@@ -191,9 +237,10 @@ export default function AssumptionsPanel({ a, d, activeKey, onChange, onScenario
             Notes
           </div>
           <ul className="space-y-1 text-[0.68rem] leading-relaxed text-mut">
-            <li>Toy model only. Uses CPR = 1 − (1 − SMM)¹².</li>
-            <li>IO receives interest only. PO receives principal only.</li>
-            <li>No OAS discounting, credit risk, or policy shocks.</li>
+            <li>Toy model only. CPR = 1 − (1 − SMM)¹²; default hazard MDR = 1 − (1 − PD)^(1/12).</li>
+            <li>Defaults hit the opening balance: LGD × defaulted is written off, (1 − LGD) returns as principal the same month.</li>
+            <li>IO receives interest only; PO receives principal including recoveries. PD = 0 recovers the agency model exactly.</li>
+            <li>Still no OAS discounting or policy shocks.</li>
           </ul>
         </div>
       </div>

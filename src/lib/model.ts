@@ -8,6 +8,8 @@ export interface Assumptions {
   coupon: number; // annual coupon, decimal (0.06)
   termMonths: number; // 360
   cpr: number; // conditional prepayment rate, decimal (0.10)
+  annualPD: number; // annual probability of default, decimal (0.01)
+  lgd: number; // severity / loss given default, decimal (0.40)
 }
 
 export interface MonthRow {
@@ -18,6 +20,9 @@ export interface MonthRow {
   schedPrin: number;
   smm: number;
   prepay: number;
+  defaulted: number;
+  recovery: number;
+  loss: number;
   totPrin: number;
   end: number;
   io: number;
@@ -68,6 +73,8 @@ export interface SplitModel {
   /** Dollar value of each simulated strip against pool notional. */
   pvInterest: number;
   pvPrincipal: number;
+  /** Discounted credit losses written off over the life of the pool. */
+  pvLoss: number;
   priceCheck: number;
   dv01Check: number;
 }
@@ -82,6 +89,11 @@ export function smmFromCpr(cpr: number): number {
   return 1 - Math.pow(1 - cpr, 1 / 12);
 }
 
+/** Annual probability of default stepped down to a monthly hazard, same shape as SMM. */
+export function mdrFromAnnualPD(annualPD: number): number {
+  return 1 - Math.pow(1 - annualPD, 1 / 12);
+}
+
 /** Monthly payment factor  r(1+r)^n / ((1+r)^n - 1), with r = 0 fallback. */
 export function paymentFactor(r: number, n: number): number {
   if (r <= 0) return 1 / n;
@@ -89,20 +101,35 @@ export function paymentFactor(r: number, n: number): number {
   return (r * g) / (g - 1);
 }
 
-/** Full amortization schedule, exactly mirroring the VBA Cash Flow sheet. */
+/**
+ * Full amortization schedule — the VBA agency waterfall plus a non-agency
+ * credit overlay:
+ *   Interest   = Beg × r                      (paid on opening balance)
+ *   Defaulted  = MDR × Beg                    (monthly default hazard)
+ *   Sched Prin = min(Payment − Interest, surviving balance)
+ *   Prepay     = SMM × (surviving − Sched Prin)
+ *   Recovery   = Defaulted × (1 − LGD)        (credited as principal, same month)
+ *   Loss       = Defaulted × LGD              (written off, no cash flow)
+ * With annual PD = 0 this collapses exactly to the agency model.
+ */
 export function simulate(a: Assumptions): MonthRow[] {
   const r = a.coupon / 12;
   const pmt = a.balance * paymentFactor(r, a.termMonths);
   const smm = smmFromCpr(a.cpr);
+  const mdr = mdrFromAnnualPD(a.annualPD);
   const rows: MonthRow[] = [];
   let bal = a.balance;
 
   for (let m = 1; m <= a.termMonths; m++) {
     const interest = bal * r;
-    const schedPrin = Math.min(Math.max(pmt - interest, 0), bal);
-    const prepay = Math.min(smm * (bal - schedPrin), bal - schedPrin);
-    const totPrin = schedPrin + prepay;
-    const end = Math.max(0, bal - totPrin);
+    const defaulted = Math.min(mdr * bal, bal);
+    const surviving = bal - defaulted;
+    const schedPrin = Math.min(Math.max(pmt - interest, 0), surviving);
+    const prepay = Math.min(smm * (surviving - schedPrin), surviving - schedPrin);
+    const recovery = defaulted * (1 - a.lgd);
+    const loss = defaulted * a.lgd;
+    const totPrin = schedPrin + prepay + recovery;
+    const end = Math.max(0, surviving - schedPrin - prepay);
     rows.push({
       month: m,
       beg: bal,
@@ -111,6 +138,9 @@ export function simulate(a: Assumptions): MonthRow[] {
       schedPrin,
       smm,
       prepay,
+      defaulted,
+      recovery,
+      loss,
       totPrin,
       end,
       io: interest,
@@ -127,6 +157,8 @@ export interface Derived {
   factor: number;
   payment: number;
   smm: number;
+  mdr: number;
+  expectedLossRate: number; // annual PD × LGD
   y1SchedNoPrepay: number;
 }
 
@@ -139,7 +171,15 @@ export function derive(a: Assumptions): Derived {
     r <= 0
       ? 12 * pmt
       : a.balance - (a.balance * g - (pmt * (g - 1)) / r);
-  return { monthlyRate: r, factor, payment: pmt, smm: smmFromCpr(a.cpr), y1SchedNoPrepay: y1 };
+  return {
+    monthlyRate: r,
+    factor,
+    payment: pmt,
+    smm: smmFromCpr(a.cpr),
+    mdr: mdrFromAnnualPD(a.annualPD),
+    expectedLossRate: a.annualPD * a.lgd,
+    y1SchedNoPrepay: y1,
+  };
 }
 
 export interface ScenarioStats {
@@ -205,6 +245,9 @@ export interface Totals {
   io: number;
   po: number;
   total: number;
+  defaulted: number;
+  recovery: number;
+  loss: number;
   payoffMonth: number;
   poolFactorY12: number;
 }
@@ -212,15 +255,24 @@ export interface Totals {
 export function summarize(rows: MonthRow[], balance: number): Totals {
   let io = 0;
   let po = 0;
+  let defaulted = 0;
+  let recovery = 0;
+  let loss = 0;
   for (const r of rows) {
     io += r.io;
     po += r.po;
+    defaulted += r.defaulted;
+    recovery += r.recovery;
+    loss += r.loss;
   }
   const y12 = rows.length >= 12 ? rows[11].end : rows[rows.length - 1]?.end ?? 0;
   return {
     io,
     po,
     total: io + po,
+    defaulted,
+    recovery,
+    loss,
     payoffMonth: payoffMonthOf(rows),
     poolFactorY12: balance > 0 ? y12 / balance : 0,
   };
@@ -229,8 +281,9 @@ export function summarize(rows: MonthRow[], balance: number): Totals {
 export const dv01 = (price: number, oad: number) => (price / 100) * oad;
 
 /**
- * Re-runs the exact VBA waterfall, discounting the interest and principal
- * legs separately. Returns IO / PO prices per 100 of original par.
+ * Re-runs the cash-flow waterfall (including the PD × LGD credit overlay),
+ * discounting the interest and principal legs separately. Returns IO / PO
+ * prices per 100 of original par plus discounted credit losses.
  * Pool = IO + PO holds by linearity of present value.
  */
 function priceSplit(
@@ -243,23 +296,32 @@ function priceSplit(
   const pmt = a.balance * paymentFactor(r, a.termMonths);
   const d = discAnnual / 12;
   const s = clamp(smm * smmMult, 0, 0.6);
+  const mdr = mdrFromAnnualPD(a.annualPD);
 
   let bal = a.balance;
   let df = 1;
   let pvI = 0;
   let pvP = 0;
+  let pvL = 0;
 
   for (let m = 1; m <= a.termMonths && bal > 1e-7; m++) {
     df /= 1 + d;
     const interest = bal * r;
-    const sched = Math.min(pmt - interest, bal);
-    const prepay = Math.min(s * (bal - sched), bal - sched);
+    const defaulted = Math.min(mdr * bal, bal);
+    const surviving = bal - defaulted;
+    const sched = Math.min(Math.max(pmt - interest, 0), surviving);
+    const prepay = Math.min(s * (surviving - sched), surviving - sched);
     pvI += interest * df;
-    pvP += (sched + prepay) * df;
-    bal = Math.max(0, bal - sched - prepay);
+    pvP += (sched + prepay + defaulted * (1 - a.lgd)) * df;
+    pvL += defaulted * a.lgd * df;
+    bal = Math.max(0, surviving - sched - prepay);
   }
 
-  return { io: (pvI / a.balance) * 100, po: (pvP / a.balance) * 100 };
+  return {
+    io: (pvI / a.balance) * 100,
+    po: (pvP / a.balance) * 100,
+    lossPer100: (pvL / a.balance) * 100,
+  };
 }
 
 /**
@@ -301,6 +363,7 @@ export function computeSplitModel(
     poolDV01: dv01(poolPrice, poolOAD),
     pvInterest: (base.io / 100) * a.balance,
     pvPrincipal: (base.po / 100) * a.balance,
+    pvLoss: (base.lossPer100 / 100) * a.balance,
     priceCheck: base.io + base.po - poolPrice,
     dv01Check: dv01(base.io, ioOAD) + dv01(base.po, poOAD) - dv01(poolPrice, poolOAD),
   };

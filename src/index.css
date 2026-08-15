@@ -139,6 +139,14 @@ input[type="range"].range-teal::-moz-range-thumb {
   background: var(--color-teal);
   box-shadow: 0 0 0 1px rgba(67, 211, 166, 0.55);
 }
+input[type="range"].range-coral::-webkit-slider-thumb {
+  background: var(--color-coral);
+  box-shadow: 0 0 0 1px rgba(226, 105, 79, 0.55), 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+input[type="range"].range-coral::-moz-range-thumb {
+  background: var(--color-coral);
+  box-shadow: 0 0 0 1px rgba(226, 105, 79, 0.55);
+}
 
 /* ---- sheet tabs ---- */
 .sheet-tab {

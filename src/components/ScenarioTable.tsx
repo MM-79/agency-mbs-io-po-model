@@ -72,6 +72,7 @@ export default function ScenarioTable({ stats, activeKey, onSelect }: Props) {
       <div className="border-t border-line2 bg-[#12231c] px-5 py-2.5 font-mono text-[0.62rem] leading-relaxed text-dim">
         Approx columns reproduce the workbook formulas: IO ≈ B·r·(1−(1−SMM)¹²)/SMM and
         PO ≈ B·(1−(1−SMM)¹²) + Y1 scheduled principal · Exact columns run the full 12-month simulation.
+        The PD × LGD credit overlay applies to all three speeds.
       </div>
     </section>
   );
