@@ -196,7 +196,7 @@ export default function App() {
             </span>
             <div>
               <h1 className="font-display text-[1.35rem] font-bold leading-tight tracking-tight text-ink">
-                Toy Prepayment Model
+                Toy Agency Non_Agency Toy IO PO Model
                 <span className="ml-2.5 align-middle rounded border border-amber/40 bg-amber/10 px-1.5 py-0.5 font-mono text-[0.55rem] font-medium uppercase tracking-[0.18em] text-amber2">
                   Toy model
                 </span>

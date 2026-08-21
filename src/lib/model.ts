@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Toy Prepayment Model — engine (faithful port of the VBA workbook)
+// Toy Agency Non_Agency Toy IO PO Model — engine (faithful port of the VBA workbook)
 //   Assumptions -> Cash Flow -> Scenario Summary -> IO/PO Split
 // ---------------------------------------------------------------------------
 
